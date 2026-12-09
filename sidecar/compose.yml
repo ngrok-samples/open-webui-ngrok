@@ -1,0 +1,30 @@
+# Open WebUI with a stable public ngrok URL.
+#   cp .env.example .env   # then fill in NGROK_AUTHTOKEN and NGROK_DOMAIN
+#   docker compose up -d
+#   docker compose logs -f ngrok   # first run: create your admin at http://localhost:3000
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:8080" # localhost only; the public way in is ngrok
+    environment:
+      WEBUI_URL: https://${NGROK_DOMAIN}
+    volumes:
+      - open-webui:/app/backend/data
+
+  ngrok:
+    image: ghcr.io/ngrok-samples/open-webui-ngrok:0.1
+    restart: unless-stopped
+    depends_on: [open-webui]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
+      NGROK_DOMAIN: ${NGROK_DOMAIN}
+      UPSTREAM: http://open-webui:8080
+      LOCAL_URL: http://localhost:3000
+      # NGROK_TRAFFIC_POLICY_FILE: /policies/oauth.yml
+    # volumes:
+    #   - ../policies:/policies:ro
+
+volumes:
+  open-webui:

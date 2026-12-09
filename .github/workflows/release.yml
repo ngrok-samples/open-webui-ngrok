@@ -1,0 +1,58 @@
+name: release
+
+# Push a version tag (e.g. v0.1.0) to publish the sidecar image:
+#   ghcr.io/ngrok-samples/open-webui-ngrok:<version>, :<major>.<minor>, :latest (amd64 + arm64)
+# The tag must match VERSION in sidecar/open_webui_ngrok.py.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match the sidecar's VERSION
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sidecar/open_webui_ngrok.py)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then echo "::error::Tag v$tag doesn't match sidecar VERSION $version"; exit 1; fi
+      - name: Sidecar unit tests
+        run: |
+          docker build -q -t open-webui-ngrok-sidecar:test sidecar
+          docker run --rm --entrypoint python -v "$PWD:/src:ro" -w /src open-webui-ngrok-sidecar:test \
+            -m unittest discover -s test -p 'test_sidecar.py'
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/ngrok-samples/open-webui-ngrok
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: sidecar
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

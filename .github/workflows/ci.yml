@@ -15,14 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests (inside the Open WebUI image)
+      - name: Function unit tests (inside the Open WebUI image)
         run: |
           docker run --rm --entrypoint python3 -v "$PWD:/src:ro" -w /src \
-            ghcr.io/open-webui/open-webui:v0.14.0 -m unittest discover -s test -p 'test_*.py'
+            ghcr.io/open-webui/open-webui:v0.14.0 -m unittest discover -s test -p 'test_helpers.py'
+      - name: Sidecar unit tests (inside the sidecar image)
+        run: |
+          docker build -q -t open-webui-ngrok-sidecar:test sidecar
+          docker run --rm --entrypoint python -v "$PWD:/src:ro" -w /src open-webui-ngrok-sidecar:test \
+            -m unittest discover -s test -p 'test_sidecar.py'
 
   e2e:
-    # Uses a real ngrok endpoint, so it needs the NGROK_AUTHTOKEN secret. Jobs share the account's dev
-    # domain, so they run one at a time.
+    # Uses a real ngrok endpoint, so it needs the NGROK_AUTHTOKEN repository secret (ideally a dedicated
+    # test account). Jobs share that account's dev domain, so they run one at a time.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
@@ -33,10 +38,17 @@ jobs:
           - ghcr.io/open-webui/open-webui:v0.13.5
           - ghcr.io/open-webui/open-webui:v0.14.0
           - ghcr.io/open-webui/open-webui:main
+    env:
+      NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
-      - name: End-to-end tests
-        env:
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-          IMAGE: ${{ matrix.image }}
+      - name: Skip without the NGROK_AUTHTOKEN secret
+        if: env.NGROK_AUTHTOKEN == ''
+        run: echo "::notice::NGROK_AUTHTOKEN secret not set; skipping end-to-end tests."
+      - name: Function end-to-end tests
+        if: env.NGROK_AUTHTOKEN != ''
         run: test/e2e.sh
+      - name: Sidecar end-to-end tests
+        if: env.NGROK_AUTHTOKEN != ''
+        run: test/sidecar-e2e.sh
