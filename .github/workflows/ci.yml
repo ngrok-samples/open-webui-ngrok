@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 14 * * 1" # weekly, to catch breaking changes in new Open WebUI releases
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (inside the Open WebUI image)
+        run: |
+          docker run --rm --entrypoint python3 -v "$PWD:/src:ro" -w /src \
+            ghcr.io/open-webui/open-webui:v0.14.0 -m unittest discover -s test -p 'test_*.py'
+
+  e2e:
+    # Uses a real ngrok endpoint, so it needs the NGROK_AUTHTOKEN secret. Jobs share the account's dev
+    # domain, so they run one at a time.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        image:
+          - ghcr.io/open-webui/open-webui:v0.13.5
+          - ghcr.io/open-webui/open-webui:v0.14.0
+          - ghcr.io/open-webui/open-webui:main
+    steps:
+      - uses: actions/checkout@v4
+      - name: End-to-end tests
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          IMAGE: ${{ matrix.image }}
+        run: test/e2e.sh

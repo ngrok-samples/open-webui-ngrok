@@ -1,0 +1,110 @@
+# ngrok Remote Access for Open WebUI
+
+> Work in progress. Not yet published to the Open WebUI community site.
+
+Give your self-hosted [Open WebUI](https://openwebui.com) a permanent public HTTPS URL, so you can use it
+from your phone or anywhere else. Install it as a function from the admin panel. There's no extra
+container, no router changes and no VPN app on your devices.
+
+Not an official Open WebUI project.
+
+## What you get
+
+- A URL on your ngrok account's free dev domain (`https://<name>.ngrok-free.dev`), which stays the same across
+  restarts and upgrades.
+- A URL that only opens once your instance has an admin account. You create the admin on `localhost`, so
+  nobody else can claim a new instance through the public URL. If the instance ever loses its admin (for
+  example, you reset its database), the URL closes again.
+- Sign-in redirects and links that work out of the box: the function sets Open WebUI's `WEBUI_URL` to the
+  public URL, unless you've already set your own.
+- A notification in your admin inbox with the URL and anything you should check, such as OAuth redirect URLs.
+
+## Install
+
+You need Open WebUI 0.13.0 or later and a free [ngrok account](https://dashboard.ngrok.com/signup).
+
+1. If this is a new instance, open it on the machine it runs on (`http://localhost:3000` for Docker,
+   `http://localhost:8080` for `open-webui serve`) and create your admin account.
+2. Go to **Admin Panel > Functions**, click **Import**, and paste the URL of
+   [`ngrok_remote_access.py`](ngrok_remote_access.py) (or paste the file's contents into a new function).
+   Open WebUI installs the `ngrok` Python package for you.
+3. Open the function's **Valves** (the gear icon) and paste your
+   [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Leave the domain blank to use your
+   dev domain.
+4. Turn the function on.
+
+Your public URL appears in your admin inbox and in Open WebUI's logs within a few seconds. On ngrok's free
+plan, browsers see an ngrok warning page on their first visit (once every 7 days per device). Any
+[paid plan](https://ngrok.com/pricing) removes it.
+
+### Running Open WebUI in Docker?
+
+Bind its port to `localhost`, so the only way in from outside is through ngrok:
+
+```sh
+docker run -d -p 127.0.0.1:3000:8080 -v open-webui:/app/backend/data \
+  --name open-webui ghcr.io/open-webui/open-webui:main
+```
+
+To keep your authtoken out of Open WebUI's database, set `-e NGROK_AUTHTOKEN=<YOUR_AUTHTOKEN>` on the
+container and leave the Valve blank.
+
+## Settings
+
+| Valve | What it does |
+| --- | --- |
+| `NGROK_AUTHTOKEN` | Your ngrok authtoken. Blank uses the `NGROK_AUTHTOKEN` environment variable. |
+| `NGROK_DOMAIN` | Blank uses your free dev domain. Set it to a [custom domain](https://ngrok.com/docs/universal-gateway/domains/) on a paid plan. |
+| `TRAFFIC_POLICY` | Optional [Traffic Policy](https://ngrok.com/docs/traffic-policy/) in YAML. See [policies/](policies/). |
+| `SET_WEBUI_URL` | On by default. Points `WEBUI_URL` at the public URL unless you've set a non-ngrok one yourself. |
+
+Changes apply within a few seconds, without restarting Open WebUI.
+
+## Secure your instance
+
+The public URL leads to Open WebUI's login page, protected by your Open WebUI accounts. For extra
+protection:
+
+- Keep sign-up off (Open WebUI turns it off after the first admin). The function warns you if it's on.
+- Add a Traffic Policy so only you reach the login page at all, with [OAuth](policies/oauth.yml) or an
+  [IP allowlist](policies/ip-allowlist.yml).
+- Keep Ollama and other model servers off the internet. Open WebUI talks to them on your machine; only Open
+  WebUI needs a public URL.
+
+If Open WebUI's login is turned off (`WEBUI_AUTH=False`), the function refuses to open a URL unless you add a
+Traffic Policy that authenticates visitors.
+
+## Sign in with Google, GitHub or Microsoft?
+
+Add `https://<YOUR_NGROK_DOMAIN>/oauth/<provider>/login/callback` as an allowed redirect URL in your OAuth
+app. The admin inbox notification lists the exact URL for each provider you've configured.
+
+## Running several workers or replicas
+
+Each Open WebUI worker or replica joins the same URL, and ngrok load-balances between them. A replica that
+starts while the function is on joins automatically.
+
+## Troubleshooting
+
+- **"the ngrok Python package isn't installed"**: Open WebUI skips plugin installs when `OFFLINE_MODE` is on
+  or `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS` is `false`. Run `pip install ngrok` in Open WebUI's
+  environment and restart.
+- **"no admin account"**: create the admin on `localhost`. The URL opens a few seconds later.
+- **The URL works but sign-in redirects to the wrong address**: you've set your own `WEBUI_URL`. Change it in
+  **Admin Settings > General**.
+
+## Development
+
+The end-to-end tests run a real Open WebUI container and a real ngrok endpoint on your dev domain:
+
+```sh
+test/e2e.sh                                                    # all scenarios, Open WebUI v0.14.0
+IMAGE=ghcr.io/open-webui/open-webui:v0.13.5 test/e2e.sh fresh  # one scenario, another version
+```
+
+They need Docker and `NGROK_AUTHTOKEN` (or the ngrok CLI's config). Each scenario removes its container
+when it finishes.
+
+## License
+
+MIT

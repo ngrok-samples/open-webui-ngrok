@@ -1,0 +1,13 @@
+# Only people who sign in with Google, using an email you list, reach Open WebUI at all.
+# They then sign in to Open WebUI as usual.
+on_http_request:
+  - name: RequireGoogleLogin
+    actions:
+      - type: oauth
+        config:
+          provider: google
+  - name: AllowListedEmails
+    expressions:
+      - "!(actions.ngrok.oauth.identity.email in ['<YOUR_EMAIL>'])"
+    actions:
+      - type: deny
