@@ -1,7 +1,7 @@
 """Unit tests for the function's pure helpers. Run inside the Open WebUI image, which has pydantic:
 
 docker run --rm --entrypoint python3 -v "$PWD:/src" -w /src ghcr.io/open-webui/open-webui:v0.14.0 \
-  -m unittest discover -s test -p 'test_*.py'
+  -m unittest discover -s test -p 'test_helpers.py'
 """
 
 import importlib.util

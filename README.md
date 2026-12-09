@@ -49,6 +49,34 @@ docker run -d -p 127.0.0.1:3000:8080 -v open-webui:/app/backend/data \
 To keep your authtoken out of Open WebUI's database, set `-e NGROK_AUTHTOKEN=<YOUR_AUTHTOKEN>` on the
 container and leave the Valve blank.
 
+## Prefer a container? Use the sidecar
+
+If you run Open WebUI with Docker Compose and want everything in your compose file, or your install
+can't add Python packages at runtime (for example with `OFFLINE_MODE`), run the ngrok sidecar next to Open
+WebUI instead of the function. It applies the same admin-first rule, using only Open WebUI's public API.
+
+```sh
+cd sidecar
+cp .env.example .env              # add your authtoken and dev domain
+docker compose up -d
+docker compose logs -f ngrok      # first run: create your admin at http://localhost:3000
+```
+
+Already running Open WebUI in Compose? Add the `ngrok` service from [sidecar/compose.yml](sidecar/compose.yml)
+to your file, point `UPSTREAM` at your Open WebUI service, and set `WEBUI_URL` to `https://<YOUR_NGROK_DOMAIN>`.
+On an existing instance, change `WEBUI_URL` in **Admin Settings > General** instead, because Open WebUI only
+reads that variable on its first start.
+
+| Variable | What it does |
+| --- | --- |
+| `NGROK_AUTHTOKEN` | Required. Your ngrok authtoken. |
+| `NGROK_DOMAIN` | Your dev domain or a custom domain. Use the same domain in `WEBUI_URL`. |
+| `NGROK_TRAFFIC_POLICY_FILE` | Optional path to a Traffic Policy file, such as one from [policies/](policies/). |
+| `UPSTREAM` | Open WebUI's address as the sidecar sees it. Defaults to `http://open-webui:8080`. |
+| `LOCAL_URL` | Where you open Open WebUI on your machine, shown in messages. Defaults to `http://localhost:3000`. |
+
+Use the function or the sidecar, not both with the same domain.
+
 ## Settings
 
 | Valve | What it does |
@@ -102,8 +130,12 @@ test/e2e.sh                                                    # all scenarios, 
 IMAGE=ghcr.io/open-webui/open-webui:v0.13.5 test/e2e.sh fresh  # one scenario, another version
 ```
 
+```sh
+test/sidecar-e2e.sh                                            # the sidecar, built from sidecar/
+```
+
 They need Docker and `NGROK_AUTHTOKEN` (or the ngrok CLI's config). Each scenario removes its container
-when it finishes.
+when it finishes. Pushing a `v*` tag publishes the sidecar image to `ghcr.io/ngrok-samples/open-webui-ngrok`.
 
 ## License
 
