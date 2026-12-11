@@ -125,4 +125,5 @@ webui_url() { api GET /api/v1/auths/admin/config | python3 -I -c 'import json,sy
 
 inbox() { api GET /api/v1/notifications/inbox 2>/dev/null || echo '{}'; }
 
-log_has() { docker logs "$NAME" 2>&1 | grep -q -- "$1"; }
+# grep reads all input (no -q): with pipefail, an early exit would SIGPIPE docker logs and fail the match
+log_has() { docker logs "$NAME" 2>&1 | grep -- "$1" >/dev/null; }

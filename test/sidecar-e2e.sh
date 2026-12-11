@@ -41,7 +41,7 @@ sidecar_up() {
 }
 
 sidecar_url() { docker logs "$SIDECAR" 2>&1 | sed -n 's/.*Open WebUI is reachable at \(https:[^ ]*\).*/\1/p' | tail -1; }
-sidecar_log_has() { docker logs "$SIDECAR" 2>&1 | grep -q -- "$1"; }
+sidecar_log_has() { docker logs "$SIDECAR" 2>&1 | grep -- "$1" >/dev/null; }
 wait_sidecar_url() {
   local url=""
   for _ in $(seq 1 30); do url="$(sidecar_url)"; [ -n "$url" ] && break; sleep 1; done
