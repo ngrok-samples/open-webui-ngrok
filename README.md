@@ -94,8 +94,8 @@ The public URL leads to Open WebUI's login page, protected by your Open WebUI ac
 protection:
 
 - Keep sign-up off (Open WebUI turns it off after the first admin). The function warns you if it's on.
-- Add a Traffic Policy so only you reach the login page at all, with [OAuth](policies/oauth.yml) or an
-  [IP allowlist](policies/ip-allowlist.yml).
+- Add a Traffic Policy so only you reach the login page at all, with [OAuth](policies/oauth.yml) or, on a
+  paid plan, an [IP allowlist](policies/ip-allowlist.yml).
 - Keep Ollama and other model servers off the internet. Open WebUI talks to them on your machine; only Open
   WebUI needs a public URL.
 
@@ -118,6 +118,9 @@ starts while the function is on joins automatically.
   or `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS` is `false`. Run `pip install ngrok` in Open WebUI's
   environment and restart.
 - **"no admin account"**: create the admin on `localhost`. The URL opens a few seconds later.
+- **"ERR_NGROK_2263" (paid traffic policy features)**: your Traffic Policy uses an action your ngrok plan
+  doesn't include, such as `restrict-ips`. The URL stays closed until you change the policy or
+  [upgrade](https://ngrok.com/pricing).
 - **The URL works but sign-in redirects to the wrong address**: you've set your own `WEBUI_URL`. Change it in
   **Admin Settings > General**.
 

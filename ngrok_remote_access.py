@@ -152,7 +152,7 @@ class _State:
             try:
                 keep_going = await self.reconcile()
             except Exception as e:  # keep the loop alive through transient errors
-                self._report_once("loop-error", f"ngrok: {e}", level=logging.ERROR)
+                self._report_once(f"loop-error:{e}", f"ngrok: {e}", level=logging.ERROR)
                 keep_going = True
             if not keep_going:
                 return
