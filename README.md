@@ -112,12 +112,18 @@ app. The admin inbox notification lists the exact URL for each provider you've c
 Each Open WebUI worker or replica joins the same URL, and ngrok load-balances between them. A replica that
 starts while the function is on joins automatically.
 
+Each worker holds its own ngrok agent session. The free plan allows 3 at a time across your account, counting
+the ngrok CLI and any other agents, so run at most 3 workers there, or fewer if other agents are running.
+
 ## Troubleshooting
 
 - **"the ngrok Python package isn't installed"**: Open WebUI skips plugin installs when `OFFLINE_MODE` is on
   or `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS` is `false`. Run `pip install ngrok` in Open WebUI's
   environment and restart.
 - **"no admin account"**: create the admin on `localhost`. The URL opens a few seconds later.
+- **"limited to 3 simultaneous ngrok agent sessions"**: every Open WebUI worker uses one session, and so does
+  each other ngrok agent on your account. Stop an agent, run fewer workers, or
+  [upgrade](https://ngrok.com/pricing).
 - **"ERR_NGROK_2263" (paid traffic policy features)**: your Traffic Policy uses an action your ngrok plan
   doesn't include, such as `restrict-ips`. The URL stays closed until you change the policy or
   [upgrade](https://ngrok.com/pricing).
