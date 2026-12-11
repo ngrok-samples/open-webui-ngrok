@@ -16,6 +16,7 @@ SIDECAR_IMAGE="open-webui-ngrok-sidecar:test"
 REPO="$HERE/.."
 
 cleanup_all() {
+  show_logs "$SIDECAR"
   docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
   cleanup
   docker network rm "$NET" >/dev/null 2>&1 || true
