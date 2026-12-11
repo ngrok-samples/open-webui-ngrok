@@ -142,11 +142,18 @@ scenario_policies() {
   local blocked allowed oauth
   blocked="$(sed 's#<YOUR_IP>/32#203.0.113.7/32#' "$HERE/../policies/ip-allowlist.yml")"
   set_valves "$(python3 -I -c 'import json,sys; print(json.dumps({"TRAFFIC_POLICY": sys.argv[1]}))' "$blocked")"
-  expect_eq "ip-allowlist.yml blocks addresses not on the list" "$(wait_status "$url" 403 20)" "403"
-  # Allow every IPv4 and IPv6 address (the test machine may reach ngrok over either).
-  allowed="$(sed 's#- <YOUR_IP>/32#- 0.0.0.0/0\n            - ::/0#' "$HERE/../policies/ip-allowlist.yml" | sed 's/\\n/\n/')"
-  set_valves "$(python3 -I -c 'import json,sys; print(json.dumps({"TRAFFIC_POLICY": sys.argv[1]}))' "$allowed")"
-  expect_eq "ip-allowlist.yml lets listed addresses in" "$(wait_status "$url" 200 20)" "200"
+  local code; code="$(wait_status "$url" 403 20)"
+  sleep 3  # let a rejected policy reach the log
+  if log_has "ERR_NGROK_2263"; then
+    # restrict-ips is a paid feature; free accounts (like CI's) can't test it.
+    say "SKIP  ip-allowlist.yml needs a paid plan (ERR_NGROK_2263 on this account)"
+  else
+    expect_eq "ip-allowlist.yml blocks addresses not on the list" "$code" "403"
+    # Allow every IPv4 and IPv6 address (the test machine may reach ngrok over either).
+    allowed="$(sed 's#- <YOUR_IP>/32#- 0.0.0.0/0\n            - ::/0#' "$HERE/../policies/ip-allowlist.yml" | sed 's/\\n/\n/')"
+    set_valves "$(python3 -I -c 'import json,sys; print(json.dumps({"TRAFFIC_POLICY": sys.argv[1]}))' "$allowed")"
+    expect_eq "ip-allowlist.yml lets listed addresses in" "$(wait_status "$url" 200 20)" "200"
+  fi
   oauth="$(sed "s#<YOUR_EMAIL>#someone@example.com#" "$HERE/../policies/oauth.yml")"
   set_valves "$(python3 -I -c 'import json,sys; print(json.dumps({"TRAFFIC_POLICY": sys.argv[1]}))' "$oauth")"
   expect_eq "oauth.yml sends visitors to sign in first" "$(wait_status "$url" 302 20)" "302"

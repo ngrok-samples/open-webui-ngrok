@@ -2,7 +2,7 @@
 title: ngrok Remote Access
 author: ngrok
 author_url: https://github.com/ngrok-samples/open-webui-ngrok
-version: 0.1.0
+version: 0.1.1
 license: MIT
 description: Give this Open WebUI a stable public HTTPS URL through ngrok. Opens only while an admin account exists.
 requirements: ngrok>=1.8.0
@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 RECONCILE_SECONDS = 5
 OVERRIDE_SECONDS = 10  # how long an enable/disable toggle overrides the saved state
 # Lifecycle event names: Open WebUI 0.14 renamed the 0.13 ones.
@@ -115,7 +115,8 @@ def _state(app) -> "_State":
 class _State:
     def __init__(self):
         self.lock = asyncio.Lock()
-        self.session = None
+        self.session = None  # kept across reopens: free accounts get 3 agent sessions, released slowly
+        self.session_key = ""  # hash of the authtoken the session was opened with
         self.listener = None
         self.url = ""
         self.fingerprint = ""
@@ -145,14 +146,14 @@ class _State:
         if self.loop_task is not None:
             self.loop_task.cancel()
             self.loop_task = None
-        await self.stop_listener("server shutting down")
+        await self.stop_listener("server shutting down", end_session=True)
 
     async def _loop(self):
         while True:
             try:
                 keep_going = await self.reconcile()
             except Exception as e:  # keep the loop alive through transient errors
-                self._report_once("loop-error", f"ngrok: {e}", level=logging.ERROR)
+                self._report_once(f"loop-error:{e}", f"ngrok: {e}", level=logging.ERROR)
                 keep_going = True
             if not keep_going:
                 return
@@ -170,7 +171,7 @@ class _State:
 
         function = await Functions.get_function_by_id(self.function_id)
         if function is None:
-            await self.stop_listener("function deleted")
+            await self.stop_listener("function deleted", end_session=True)
             return False
         active = function.is_active
         if self.override is not None:
@@ -197,7 +198,7 @@ class _State:
 
         problem = _config_problem(valves)
         if problem:
-            await self.stop_listener("configuration problem")
+            await self.stop_listener("configuration problem", end_session=True)
             self._report_once(problem, f"ngrok: {problem}", level=logging.ERROR)
             return True
 
@@ -227,12 +228,18 @@ class _State:
         authtoken = valves.NGROK_AUTHTOKEN or os.environ.get("NGROK_AUTHTOKEN", "")
         upstream = f"http://127.0.0.1:{int(os.environ.get('PORT', '8080'))}"
 
-        session = (
-            await ngrok.SessionBuilder()
-            .authtoken(authtoken)
-            .client_info("open-webui-ngrok", VERSION)
-            .connect()
-        )
+        session_key = hashlib.sha256(authtoken.encode()).hexdigest()
+        if self.session is not None and self.session_key != session_key:
+            await self._end_session()
+        if self.session is None:
+            self.session = (
+                await ngrok.SessionBuilder()
+                .authtoken(authtoken)
+                .client_info("open-webui-ngrok", VERSION)
+                .connect()
+            )
+            self.session_key = session_key
+        session = self.session
         try:
             builder = session.http_endpoint().pooling_enabled(True).metadata("open-webui")
             if valves.NGROK_DOMAIN.strip():
@@ -240,11 +247,14 @@ class _State:
             if valves.TRAFFIC_POLICY.strip():
                 builder = builder.traffic_policy(valves.TRAFFIC_POLICY)
             listener = await builder.listen_and_forward(upstream)
-        except Exception:
-            await session.close()
+        except Exception as e:
+            # ngrok refused the endpoint (a policy error, say): the session is fine, keep it.
+            # Anything else may mean a broken session, so start a fresh one next time.
+            if not (e.args and e.args[0] == "failed to start listener"):
+                await self._end_session()
             raise
 
-        self.session, self.listener, self.url, self.fingerprint = session, listener, listener.url(), fingerprint
+        self.listener, self.url, self.fingerprint = listener, listener.url(), fingerprint
         self.reported.clear()
         log.info("ngrok: Open WebUI is reachable at %s (pid %s)", self.url, os.getpid())
 
@@ -254,13 +264,16 @@ class _State:
             log.warning("ngrok: %s", note)
         await _notify_admins(self.url, notes, fingerprint)
 
-    async def stop_listener(self, reason: str):
+    async def stop_listener(self, reason: str, end_session: bool = False):
         async with self.lock:
             await self._close(reason)
+            if end_session:
+                await self._end_session()
 
     async def _close(self, reason: str = ""):
-        listener, session = self.listener, self.session
-        self.listener = self.session = None
+        """Close the endpoint. The session stays open for the next one."""
+        listener = self.listener
+        self.listener = None
         self.url = self.fingerprint = ""
         if listener is not None:
             try:
@@ -269,6 +282,10 @@ class _State:
                 pass
             if reason:
                 log.info("ngrok: public URL closed (%s)", reason)
+
+    async def _end_session(self):
+        session = self.session
+        self.session, self.session_key = None, ""
         if session is not None:
             try:
                 await session.close()

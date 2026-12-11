@@ -27,6 +27,14 @@ load_authtoken() {
 say() { printf '  %s\n' "$*"; }
 pass() { printf '  PASS  %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
+# show_logs <container> [pattern]: after a failed check, print the container's recent matching log lines
+# (the authtoken is masked) so CI output says why, before cleanup removes the container
+show_logs() {
+  [ "${FAILURES:-0}" -gt "${LOGGED_FAILURES:-0}" ] || return 0
+  docker inspect "$1" >/dev/null 2>&1 || return 0
+  echo "  --- recent logs from $1 ---"
+  docker logs "$1" 2>&1 | grep -iE "${2:-.}" | tail -40 | sed "s/${NGROK_AUTHTOKEN:-x^}/<NGROK_AUTHTOKEN>/g; s/^/    /"
+}
 expect_eq() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: expected '$3', got '$2'"; fi; }
 
 # start_owui [extra docker run args...]
@@ -56,6 +64,8 @@ recreate_owui() {
 }
 
 cleanup() {
+  show_logs "$NAME" "ngrok"
+  LOGGED_FAILURES="${FAILURES:-0}"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker volume rm -f "$NAME-data" >/dev/null 2>&1 || true
 }
