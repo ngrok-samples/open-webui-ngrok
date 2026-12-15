@@ -52,3 +52,6 @@ jobs:
       - name: Sidecar end-to-end tests
         if: env.NGROK_AUTHTOKEN != ''
         run: test/sidecar-e2e.sh
+      - name: Ollama end-to-end tests
+        if: env.NGROK_AUTHTOKEN != ''
+        run: test/ollama-e2e.sh

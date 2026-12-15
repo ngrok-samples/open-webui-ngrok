@@ -1,0 +1,19 @@
+# Traffic Policy for Ollama behind ngrok: only requests that carry your API key get through.
+# Replace <YOUR_API_KEY> with a long random key (compose.yml fills it in from .env for you).
+on_http_request:
+  # Ollama has no authentication of its own, so ngrok checks the key before anything reaches it.
+  - name: RequireApiKey
+    expressions:
+      - "!('authorization' in req.headers) || req.headers['authorization'][0] != 'Bearer <YOUR_API_KEY>'"
+    actions:
+      - type: custom-response
+        config:
+          status_code: 401
+          content: "Missing or wrong API key."
+  # Ollama only answers requests addressed to localhost.
+  - name: RewriteHost
+    actions:
+      - type: add-headers
+        config:
+          headers:
+            host: "localhost:11434"

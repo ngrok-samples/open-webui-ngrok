@@ -77,6 +77,12 @@ reads that variable on its first start.
 
 Use the function or the sidecar, not both with the same domain.
 
+## Models on another machine? Put Ollama behind ngrok too
+
+If Open WebUI and your models run on different machines, like a laptop and a GPU box at home,
+[ollama/](ollama/) gives Ollama an ngrok URL that only answers requests carrying your API key. Open WebUI
+connects to it under **Admin Settings > Connections**, and so can any OpenAI-compatible tool.
+
 ## Settings
 
 | Valve | What it does |
@@ -96,8 +102,8 @@ protection:
 - Keep sign-up off (Open WebUI turns it off after the first admin). The function warns you if it's on.
 - Add a Traffic Policy so only you reach the login page at all, with [OAuth](policies/oauth.yml) or, on a
   paid plan, an [IP allowlist](policies/ip-allowlist.yml).
-- Keep Ollama and other model servers off the internet. Open WebUI talks to them on your machine; only Open
-  WebUI needs a public URL.
+- Keep Ollama and other model servers off the internet when they run on the same machine as Open WebUI. Open
+  WebUI talks to them locally; only Open WebUI needs a public URL.
 
 If Open WebUI's login is turned off (`WEBUI_AUTH=False`), the function refuses to open a URL unless you add a
 Traffic Policy that authenticates visitors.
@@ -141,6 +147,7 @@ IMAGE=ghcr.io/open-webui/open-webui:v0.13.5 test/e2e.sh fresh  # one scenario, a
 
 ```sh
 test/sidecar-e2e.sh                                            # the sidecar, built from sidecar/
+test/ollama-e2e.sh                                             # ollama/, with a small model
 ```
 
 They need Docker and `NGROK_AUTHTOKEN` (or the ngrok CLI's config). Each scenario removes its container

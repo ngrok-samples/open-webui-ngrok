@@ -1,0 +1,44 @@
+# Ollama with an ngrok URL that only answers requests carrying your API key.
+# Copy .env.example to .env, fill it in, then: docker compose up -d
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    # To use Ollama on this machine too, publish its port on localhost only:
+    # ports:
+    #   - "127.0.0.1:11434:11434"
+    # For NVIDIA GPUs (needs the NVIDIA Container Toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    restart: unless-stopped
+
+  ngrok:
+    image: ngrok/ngrok:3
+    depends_on:
+      - ollama
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?Set NGROK_AUTHTOKEN in .env}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:?Set OLLAMA_API_KEY in .env (openssl rand -hex 32)}
+      NGROK_URL: ${NGROK_URL:-}
+    volumes:
+      - ./policy.yml:/etc/ngrok/policy.yml:ro
+    # Fills the key into the policy, then serves Ollama on your URL.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        case "$$OLLAMA_API_KEY" in
+          *[!A-Za-z0-9._~-]*) echo "OLLAMA_API_KEY may only use letters, digits and . _ ~ - (try: openssl rand -hex 32)"; exit 1 ;;
+        esac
+        sed "s|<YOUR_API_KEY>|$$OLLAMA_API_KEY|" /etc/ngrok/policy.yml > /tmp/policy.yml
+        exec ngrok http http://ollama:11434 $${NGROK_URL:+--url "$$NGROK_URL"} \
+          --traffic-policy-file /tmp/policy.yml --log stdout --log-format logfmt
+    restart: unless-stopped
+
+volumes:
+  ollama:
