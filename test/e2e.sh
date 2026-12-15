@@ -27,10 +27,10 @@ scenario_fresh() {
   [ -n "$url" ] && pass "public URL opened: $url" || { fail "no public URL"; docker logs --tail 30 "$NAME"; return; }
   expect_eq "public URL serves Open WebUI" "$(wait_status "$url" 200)" "200"
   expect_eq "WEBUI_URL points at the public URL" "$(webui_url)" "$url"
-  if inbox | grep -q "reachable at $url"; then pass "admin inbox has the URL"; else fail "admin inbox has no URL notification"; fi
+  if inbox | grep "reachable at $url" >/dev/null; then pass "admin inbox has the URL"; else fail "admin inbox has no URL notification"; fi
   # Open WebUI turns sign-up off itself once the first admin exists, so no warning is expected here.
   if log_has "Sign-up is open"; then fail "warned about sign-up on a fresh instance"; else pass "no sign-up warning (Open WebUI closed sign-up after the admin)"; fi
-  if docker logs "$NAME" 2>&1 | grep -q "call stack is not deep enough"; then fail "Open WebUI log handler errors"; else pass "no log handler errors"; fi
+  if log_has "call stack is not deep enough"; then fail "Open WebUI log handler errors"; else pass "no log handler errors"; fi
 }
 
 scenario_workers() {
