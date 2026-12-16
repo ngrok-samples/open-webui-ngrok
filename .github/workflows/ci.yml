@@ -30,6 +30,12 @@ jobs:
     # test account). Jobs share that account's dev domain, so they run one at a time.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # Every run shares that dev domain, so e2e jobs from different runs or branches must not overlap:
+    # their endpoints would join the same pool and answer each other's requests. GitHub keeps one job
+    # waiting per group, so a newer run's job can replace (cancel) an older waiting one.
+    concurrency:
+      group: ngrok-e2e-shared-domain
+      cancel-in-progress: false
     strategy:
       max-parallel: 1
       fail-fast: false
