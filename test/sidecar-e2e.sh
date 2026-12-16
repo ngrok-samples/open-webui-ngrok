@@ -17,7 +17,7 @@ REPO="$HERE/.."
 
 cleanup_all() {
   show_logs "$SIDECAR"
-  docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
+  stop_container "$SIDECAR" "$(sidecar_url 2>/dev/null)"
   cleanup
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
@@ -35,7 +35,7 @@ owui_up() {
 
 # sidecar_up [docker run args...]
 sidecar_up() {
-  docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
+  stop_container "$SIDECAR" "$(sidecar_url 2>/dev/null)"
   docker run -d --name "$SIDECAR" --network "$NET" -e NGROK_AUTHTOKEN \
     -e UPSTREAM=http://open-webui:8080 -e CHECK_INTERVAL=2 "$@" "$SIDECAR_IMAGE" >/dev/null
 }
