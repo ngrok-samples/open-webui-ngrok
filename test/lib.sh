@@ -55,9 +55,20 @@ wait_healthy() {
 
 restart_owui() { docker restart "$NAME" >/dev/null; wait_healthy; }
 
+# stop_container <name> [url]: stop the way `docker stop` does (SIGTERM, so ngrok endpoints close cleanly),
+# then wait until the URL is offline. A killed container's pooled endpoint can linger for a while and answer
+# requests meant for the next container.
+stop_container() {
+  docker inspect "$1" >/dev/null 2>&1 || return 0
+  docker stop -t 30 "$1" >/dev/null 2>&1 || true
+  docker rm -f "$1" >/dev/null 2>&1 || true
+  if [ -n "${2:-}" ]; then wait_status "$2" 404 60 >/dev/null; fi
+  return 0
+}
+
 # recreate_owui [extra docker run args...]: new container, same data volume (like an upgrade or a config change)
 recreate_owui() {
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  stop_container "$NAME" "$(public_url)"
   docker run -d --name "$NAME" -p "127.0.0.1:$LOCAL_PORT:8080" \
     -e WEBUI_SECRET_KEY=e2e-secret -v "$NAME-data:/app/backend/data" "$@" "$IMAGE" >/dev/null
   wait_healthy
@@ -66,7 +77,7 @@ recreate_owui() {
 cleanup() {
   show_logs "$NAME" "ngrok"
   LOGGED_FAILURES="${FAILURES:-0}"
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  stop_container "$NAME" "$(public_url 2>/dev/null)"
   docker volume rm -f "$NAME-data" >/dev/null 2>&1 || true
 }
 

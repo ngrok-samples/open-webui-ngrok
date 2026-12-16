@@ -64,6 +64,9 @@ scenario_workers() {
   sleep 8
   codes="$(for _ in $(seq 1 10); do http_status "$url"; echo; done | sort -u | tr -d '\n')"
   expect_eq "disable closes the URL in every worker (10 requests)" "$codes" "404"
+  if [ "$codes" != "404" ]; then
+    say "response body: $(curl -s -H 'ngrok-skip-browser-warning: 1' "$url/api/config" | grep -oE 'ERR_NGROK_[0-9]+|<title>[^<]*' | sort -u | tr '\n' ' ')"
+  fi
 }
 
 scenario_admin_loss() {
