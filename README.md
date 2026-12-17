@@ -112,6 +112,10 @@ app. The admin inbox notification lists the exact URL for each provider you've c
 Each Open WebUI worker or replica joins the same URL, and ngrok load-balances between them. A replica that
 starts while the function is on joins automatically.
 
+Pooling doesn't know which instance an endpoint belongs to, so give each separate Open WebUI instance its own
+domain. Two instances that share an authtoken and a domain (a laptop and a home server, say) join one pool,
+and visitors land on either one at random.
+
 Each worker holds its own ngrok agent session. The free plan allows 3 at a time across your account, counting
 the ngrok CLI and any other agents, so run at most 3 workers there, or fewer if other agents are running.
 

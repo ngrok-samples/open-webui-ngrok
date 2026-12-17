@@ -2,7 +2,7 @@
 title: ngrok Remote Access
 author: ngrok
 author_url: https://github.com/ngrok-samples/open-webui-ngrok
-version: 0.1.1
+version: 0.1.2
 license: MIT
 description: Give this Open WebUI a stable public HTTPS URL through ngrok. Opens only while an admin account exists.
 requirements: ngrok>=1.8.0
@@ -26,17 +26,25 @@ import asyncio
 import hashlib
 import logging
 import os
+import ssl
+import time
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 RECONCILE_SECONDS = 5
 OVERRIDE_SECONDS = 10  # how long an enable/disable toggle overrides the saved state
+CONNECT_TIMEOUT = 30  # seconds for connecting to ngrok or starting an endpoint
+CLOSE_TIMEOUT = 5  # seconds for closing one; a dead connection must not hang a toggle
+PROBE_SECONDS = 30  # how often to check that ngrok still serves the URL
 # Lifecycle event names: Open WebUI 0.14 renamed the 0.13 ones.
 ENABLING_EVENTS = ("function.enabling", "function.enable_started")
 DISABLING_EVENTS = ("function.disabling", "function.disable_started")
 STATE_ATTR = "ngrok_remote_access"
+WEBUI_URL_SET_KEY = "ngrok_remote_access.webui_url"  # the WEBUI_URL this function last set
 NGROK_DOMAIN_SUFFIXES = (
     ".ngrok-free.app",
     ".ngrok-free.dev",
@@ -92,7 +100,11 @@ class Event:
             # new state briefly as an override until the database agrees, and work in the background.
             enabling = __event_name__ in ENABLING_EVENTS
             state.set_override(enabling)
-            if not enabling:
+            if enabling:
+                state.stopped_fingerprint = ""  # turning it on again overrides a dashboard stop
+            elif state.lock.locked():
+                state.poke()  # an open or close is in progress; the loop closes the URL right after it
+            else:
                 await state.stop_listener("function disabled")
             state.ensure_loop(__id__)
         elif __event_name__ == "function.valves_updated" and about_me:
@@ -126,6 +138,11 @@ class _State:
         self.loop_task = None
         self.wake = asyncio.Event()
         self.reported = set()  # problems already logged, so the loop doesn't repeat them
+        # Set from ngrok's own threads, where logging into Open WebUI isn't safe; the loop reports them.
+        self.disconnect_error = ""
+        self.stop_requested = False
+        self.stopped_fingerprint = ""  # settings the dashboard stopped; reopen only when they change
+        self.next_probe = 0.0
 
     def ensure_loop(self, function_id: str):
         self.function_id = function_id
@@ -203,13 +220,44 @@ class _State:
             return True
 
         fingerprint = _fingerprint(valves)
-        if self.listener is not None and fingerprint == self.fingerprint:
+        if self.disconnect_error:
+            error, self.disconnect_error = self.disconnect_error, ""
+            log.warning("ngrok: lost the connection to ngrok (%s); reconnecting", error)
+        if self.stop_requested:
+            self.stop_requested = False
+            self.stopped_fingerprint = fingerprint
+            await self.stop_listener("stopped from the ngrok dashboard", end_session=True)
+        if fingerprint == self.stopped_fingerprint:
+            self._report_once(
+                "stopped",
+                "ngrok: this agent was stopped from the ngrok dashboard, so the URL stays closed. Turn the "
+                "function off and on, or change its settings, to reopen it.",
+            )
             return True
+        self.reported.discard("stopped")
+
+        fresh_session = False
+        if self.listener is not None and fingerprint == self.fingerprint:
+            if not await self._endpoint_offline():
+                return True
+            log.warning("ngrok: %s went offline; reconnecting", self.url)
+            fresh_session = True
 
         async with self.lock:
             await self._close()
+            if fresh_session:
+                await self._end_session()
             await self._open(valves, fingerprint)
         return True
+
+    async def _endpoint_offline(self) -> bool:
+        """Ask ngrok whether it still serves our URL, at most every PROBE_SECONDS. Only ngrok's
+        "endpoint offline" error counts; anything else, such as a policy denying the check, doesn't."""
+        now = time.monotonic()
+        if now < self.next_probe or not self.url:
+            return False
+        self.next_probe = now + PROBE_SECONDS
+        return await asyncio.to_thread(_ngrok_says_offline, self.url)
 
     async def _open(self, valves: "Event.Valves", fingerprint: str):
         try:
@@ -232,12 +280,14 @@ class _State:
         if self.session is not None and self.session_key != session_key:
             await self._end_session()
         if self.session is None:
-            self.session = (
-                await ngrok.SessionBuilder()
+            builder = (
+                ngrok.SessionBuilder()
                 .authtoken(authtoken)
                 .client_info("open-webui-ngrok", VERSION)
-                .connect()
+                .handle_disconnection(self._on_disconnect)
+                .handle_stop_command(self._on_stop)
             )
+            self.session = await _with_timeout(builder.connect(), CONNECT_TIMEOUT, "connecting to ngrok")
             self.session_key = session_key
         session = self.session
         try:
@@ -246,15 +296,18 @@ class _State:
                 builder = builder.domain(_bare_domain(valves.NGROK_DOMAIN))
             if valves.TRAFFIC_POLICY.strip():
                 builder = builder.traffic_policy(valves.TRAFFIC_POLICY)
-            listener = await builder.listen_and_forward(upstream)
+            listener = await _with_timeout(
+                builder.listen_and_forward(upstream), CONNECT_TIMEOUT, "starting the endpoint"
+            )
         except Exception as e:
             # ngrok refused the endpoint (a policy error, say): the session is fine, keep it.
-            # Anything else may mean a broken session, so start a fresh one next time.
+            # Anything else, a timeout included, may mean a broken session, so start a fresh one next time.
             if not (e.args and e.args[0] == "failed to start listener"):
                 await self._end_session()
             raise
 
         self.listener, self.url, self.fingerprint = listener, listener.url(), fingerprint
+        self.next_probe = time.monotonic() + PROBE_SECONDS
         self.reported.clear()
         log.info("ngrok: Open WebUI is reachable at %s (pid %s)", self.url, os.getpid())
 
@@ -277,9 +330,9 @@ class _State:
         self.url = self.fingerprint = ""
         if listener is not None:
             try:
-                await listener.close()
+                await _with_timeout(listener.close(), CLOSE_TIMEOUT, "closing the endpoint")
             except Exception:
-                pass
+                pass  # a dead connection can't close cleanly; ngrok drops the endpoint with it
             if reason:
                 log.info("ngrok: public URL closed (%s)", reason)
 
@@ -288,9 +341,19 @@ class _State:
         self.session, self.session_key = None, ""
         if session is not None:
             try:
-                await session.close()
+                await _with_timeout(session.close(), CLOSE_TIMEOUT, "closing the ngrok session")
             except Exception:
                 pass
+
+    # ngrok calls these from its own threads: record what happened, and let the loop act on it.
+    def _on_disconnect(self, addr, error):
+        self.disconnect_error = str(error) or "unknown error"
+
+    def _on_stop(self):
+        self.stop_requested = True
+        loop = self.loop_task.get_loop() if self.loop_task is not None else None
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self.poke)
 
     def _report_once(self, key: str, message: str, level: int = logging.WARNING):
         if key not in self.reported:
@@ -330,9 +393,10 @@ def _bare_domain(value: str) -> str:
     return value.strip("/").lower()
 
 
-def _is_replaceable_webui_url(current: str, new_url: str) -> bool:
-    """WEBUI_URL values we may overwrite: empty, our own URL, an ngrok URL, or a localhost URL."""
-    if not current or current.rstrip("/") == new_url.rstrip("/"):
+def _is_replaceable_webui_url(current: str, new_url: str, last_set: str = "") -> bool:
+    """WEBUI_URL values we may overwrite: empty, a URL this function set (so switching between custom
+    domains follows along), an ngrok URL, or a localhost URL. Anything else was set by hand."""
+    if not current or current.rstrip("/") in (new_url.rstrip("/"), last_set.rstrip("/") or None):
         return True
     host = (urlparse(current).hostname or "").lower()
     if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
@@ -363,14 +427,17 @@ async def _apply_webui_url(url: str, enabled: bool) -> list:
     from open_webui.models.config import Config
 
     current = (await Config.get("webui.url", "")) or ""
-    if not _is_replaceable_webui_url(current, url):
+    last_set = (await Config.get(WEBUI_URL_SET_KEY, "")) or ""
+    if not _is_replaceable_webui_url(current, url, last_set):
         return [
             f"WEBUI_URL is set to {current}, so it was kept. Sign-in redirects and links will use that "
             f"address. To use {url} instead, change it in Admin Settings > General."
         ]
     if current.rstrip("/") != url.rstrip("/"):
-        await Config.upsert({"webui.url": url})
+        await Config.upsert({"webui.url": url, WEBUI_URL_SET_KEY: url})
         log.info("ngrok: WEBUI_URL set to %s", url)
+    elif last_set.rstrip("/") != url.rstrip("/"):
+        await Config.upsert({WEBUI_URL_SET_KEY: url})
     return []
 
 
@@ -427,6 +494,36 @@ async def _notify_admins(url: str, notes: list, fingerprint: str) -> None:
         await emit_changes(notified)
     except Exception as e:
         log.warning("ngrok: couldn't post the admin notification (%s); the URL is %s", e, url)
+
+
+async def _with_timeout(awaitable, seconds: float, what: str):
+    try:
+        return await asyncio.wait_for(awaitable, timeout=seconds)
+    except asyncio.TimeoutError:
+        raise TimeoutError(f"timed out {what} after {seconds:g}s") from None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Stop at a redirect (an OAuth policy's sign-in page, say) instead of following it."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _ngrok_says_offline(url: str) -> bool:
+    """True only when ngrok answers that no endpoint serves `url` (ERR_NGROK_3200). Any other answer,
+    including a Traffic Policy denying or redirecting the request, or a network error, is not "offline"."""
+    request = urllib.request.Request(
+        f"{url}/health", headers={"ngrok-skip-browser-warning": "1", "User-Agent": f"open-webui-ngrok/{VERSION}"}
+    )
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    try:
+        with opener.open(request, timeout=10):
+            return False
+    except urllib.error.HTTPError as e:
+        return e.code == 404 and b"ERR_NGROK_3200" in e.read(8192)
+    except Exception:
+        return False
 
 
 def _route_ngrok_core_logs() -> None:
