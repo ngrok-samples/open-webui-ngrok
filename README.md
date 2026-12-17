@@ -2,7 +2,8 @@
 
 Give your self-hosted [Open WebUI](https://openwebui.com) a permanent public HTTPS URL, so you can use it
 from your phone or anywhere else. Install it as a function from the admin panel. There's no extra
-container, no router changes and no VPN app on your devices.
+container, no router changes and no VPN app on your devices. Prefer Docker Compose?
+[Use the sidecar](#prefer-a-container-use-the-sidecar).
 
 Get it from the [Open WebUI community site](https://openwebui.com/posts/0b1e6677-7a99-44c1-a393-ee234e0b0380).
 
@@ -55,21 +56,43 @@ container and leave the Valve blank.
 
 ## Prefer a container? Use the sidecar
 
-If you run Open WebUI with Docker Compose and want everything in your compose file, or your install
-can't add Python packages at runtime (for example with `OFFLINE_MODE`), run the ngrok sidecar next to Open
-WebUI instead of the function. It applies the same admin-first rule, using only Open WebUI's public API.
+If you run Open WebUI with Docker Compose and want everything in your compose file, or your install can't add
+Python packages at runtime (for example with `OFFLINE_MODE`), run the ngrok sidecar next to Open WebUI instead
+of the function. It's a small container, published as `ghcr.io/ngrok-samples/open-webui-ngrok`, that applies
+the same admin-first rule using only Open WebUI's public API.
+
+### New install
+
+Download [sidecar/compose.yml](sidecar/compose.yml) and [sidecar/.env.example](sidecar/.env.example) into a
+folder (or clone this repo and `cd sidecar`), then:
 
 ```sh
-cd sidecar
-cp .env.example .env              # add your authtoken and dev domain
+cp .env.example .env              # add your authtoken and domain
 docker compose up -d
 docker compose logs -f ngrok      # first run: create your admin at http://localhost:3000
 ```
 
-Already running Open WebUI in Compose? Add the `ngrok` service from [sidecar/compose.yml](sidecar/compose.yml)
-to your file, point `UPSTREAM` at your Open WebUI service, and set `WEBUI_URL` to `https://<YOUR_NGROK_DOMAIN>`.
-On an existing instance, change `WEBUI_URL` in **Admin Settings > General** instead, because Open WebUI only
-reads that variable on its first start.
+### Already running Open WebUI in Compose?
+
+Add this service to your compose file. Change `UPSTREAM` if your Open WebUI service isn't called `open-webui`:
+
+```yaml
+  ngrok:
+    image: ghcr.io/ngrok-samples/open-webui-ngrok:0.1
+    restart: unless-stopped
+    depends_on: [open-webui]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
+      NGROK_DOMAIN: ${NGROK_DOMAIN}
+      UPSTREAM: http://open-webui:8080
+```
+
+Then point Open WebUI at the public URL. The sidecar can't change Open WebUI's settings, so do it yourself:
+set **Admin Settings > General > WebUI URL** to `https://<YOUR_NGROK_DOMAIN>`. (The `WEBUI_URL` environment
+variable only takes effect on an instance's first start.) Also bind Open WebUI's port to localhost
+(`"127.0.0.1:3000:8080"`), so the only way in from outside is through ngrok.
+
+### Settings
 
 | Variable | What it does |
 | --- | --- |
@@ -79,7 +102,17 @@ reads that variable on its first start.
 | `UPSTREAM` | Open WebUI's address as the sidecar sees it. Defaults to `http://open-webui:8080`. |
 | `LOCAL_URL` | Where you open Open WebUI on your machine, shown in messages. Defaults to `http://localhost:3000`. |
 
-Use the function or the sidecar, not both with the same domain.
+### Function or sidecar?
+
+| | Function | Sidecar |
+| --- | --- | --- |
+| Install | Admin panel, no restart | A service in your compose file |
+| Works with `OFFLINE_MODE` | No (needs `pip install ngrok`) | Yes |
+| Sets `WEBUI_URL` for you | Yes | No, set it once yourself |
+| URL and warnings in the admin inbox | Yes | No, they're in `docker compose logs ngrok` |
+| Settings | Valves in the admin panel | Environment variables |
+
+Use one or the other, not both with the same domain: they'd join the same pool and split visitors.
 
 ## Settings
 
