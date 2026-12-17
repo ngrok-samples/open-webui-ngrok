@@ -1,10 +1,10 @@
 # ngrok Remote Access for Open WebUI
 
-> Work in progress. Not yet published to the Open WebUI community site.
-
 Give your self-hosted [Open WebUI](https://openwebui.com) a permanent public HTTPS URL, so you can use it
 from your phone or anywhere else. Install it as a function from the admin panel. There's no extra
 container, no router changes and no VPN app on your devices.
+
+Get it from the [Open WebUI community site](https://openwebui.com/posts/0b1e6677-7a99-44c1-a393-ee234e0b0380).
 
 Not an official Open WebUI project.
 
@@ -25,8 +25,12 @@ You need Open WebUI 0.13.0 or later and a free [ngrok account](https://dashboard
 
 1. If this is a new instance, open it on the machine it runs on (`http://localhost:3000` for Docker,
    `http://localhost:8080` for `open-webui serve`) and create your admin account.
-2. Go to **Admin Panel > Functions**, click **Import**, and paste the URL of
-   [`ngrok_remote_access.py`](ngrok_remote_access.py) (or paste the file's contents into a new function).
+2. Add the function, either way:
+   - On its [community page](https://openwebui.com/posts/0b1e6677-7a99-44c1-a393-ee234e0b0380), click
+     **Get** and enter your instance's address.
+   - Or go to **Admin Panel > Functions**, click **+ > Import from URL**, and paste the URL of
+     [`ngrok_remote_access.py`](ngrok_remote_access.py).
+
    Open WebUI installs the `ngrok` Python package for you.
 3. Open the function's **Valves** (the gear icon) and paste your
    [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Leave the domain blank to use your
