@@ -3,7 +3,7 @@
 # the admin API (the same calls the Admin > Functions UI makes), and checks the public URL.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FUNC_FILE="$HERE/../ngrok_remote_access.py"
+FUNC_FILE="${FUNC_FILE:-$HERE/../ngrok_remote_access.py}"  # set FUNC_FILE to test another version
 FUNC_ID="ngrok_remote_access"
 IMAGE="${IMAGE:-ghcr.io/open-webui/open-webui:v0.14.0}"
 NAME="${NAME:-owui-ngrok-e2e}"
@@ -40,8 +40,13 @@ expect_eq() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: expected '
 # start_owui [extra docker run args...]
 start_owui() {
   cleanup
+  # Refuse to run against something else on the port: the API calls would reach that instead.
+  if curl -s -o /dev/null "$BASE/health"; then
+    echo "Something is already listening on $BASE. Stop it, or set LOCAL_PORT to a free port."; exit 2
+  fi
   docker run -d --name "$NAME" -p "127.0.0.1:$LOCAL_PORT:8080" \
-    -e WEBUI_SECRET_KEY=e2e-secret -v "$NAME-data:/app/backend/data" "$@" "$IMAGE" >/dev/null
+    -e WEBUI_SECRET_KEY=e2e-secret -v "$NAME-data:/app/backend/data" "$@" "$IMAGE" >/dev/null \
+    || { echo "Could not start Open WebUI on port $LOCAL_PORT."; exit 2; }
   wait_healthy
 }
 

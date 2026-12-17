@@ -24,6 +24,12 @@ class ReplaceableWebuiUrl(unittest.TestCase):
         self.assertTrue(fn._is_replaceable_webui_url("", URL))
         self.assertTrue(fn._is_replaceable_webui_url(URL + "/", URL))
 
+    def test_custom_domain_this_function_set(self):
+        # Switching between custom domains replaces the one this function set, not one set by hand.
+        self.assertTrue(fn._is_replaceable_webui_url("https://chat.example.com", "https://ai.example.com", "https://chat.example.com/"))
+        self.assertFalse(fn._is_replaceable_webui_url("https://chat.example.com", "https://ai.example.com", "https://other.example.com"))
+        self.assertFalse(fn._is_replaceable_webui_url("https://chat.example.com", "https://ai.example.com", ""))
+
     def test_localhost(self):
         for current in ("http://localhost:3000", "http://127.0.0.1:8080", "http://0.0.0.0:8080"):
             self.assertTrue(fn._is_replaceable_webui_url(current, URL), current)
@@ -79,6 +85,58 @@ class ConfigProblem(unittest.TestCase):
             self.assertEqual(
                 fn._config_problem(fn.Event.Valves(NGROK_AUTHTOKEN="t", TRAFFIC_POLICY="on_http_request: []")), ""
             )
+
+
+class OfflineProbe(unittest.TestCase):
+    """_ngrok_says_offline must only report ngrok's "endpoint offline" error, never a policy's answer."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+
+        responses = {
+            "/offline/health": (404, b"<html>ERR_NGROK_3200 The endpoint is offline.</html>"),
+            "/app-404/health": (404, b"Not Found"),
+            "/denied/health": (403, b"denied by traffic policy"),
+            "/up/health": (200, b"{}"),
+            "/oauth/health": (302, b""),
+        }
+        cls.redirects = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, body = responses.get(self.path, (500, b"followed a redirect"))
+                if self.path not in responses:
+                    Handler.followed = True
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def test_only_ngrok_offline_counts(self):
+        self.assertTrue(fn._ngrok_says_offline(f"{self.base}/offline"))
+        for path in ("/app-404", "/denied", "/up", "/oauth"):
+            self.assertFalse(fn._ngrok_says_offline(f"{self.base}{path}"), path)
+
+    def test_does_not_follow_redirects(self):
+        fn._ngrok_says_offline(f"{self.base}/oauth")
+        self.assertFalse(getattr(self.server.RequestHandlerClass, "followed", False))
+
+    def test_network_errors_are_not_offline(self):
+        self.assertFalse(fn._ngrok_says_offline("http://127.0.0.1:9"))
 
 
 if __name__ == "__main__":

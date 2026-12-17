@@ -162,7 +162,27 @@ scenario_policies() {
   expect_eq "oauth.yml sends visitors to sign in first" "$(wait_status "$url" 302 20)" "302"
 }
 
-ALL=(fresh workers admin_loss existing_url no_auth offline policies)
+scenario_sleep() {
+  echo "== sleep: after the machine sleeps (ngrok drops the endpoint), the URL comes back and toggles stay quick"
+  start_owui
+  create_admin
+  install_function
+  set_valves
+  toggle >/dev/null
+  local url; url="$(wait_public_url)"
+  expect_eq "public URL opens" "$(wait_status "$url" 200)" "200"
+  # Freeze the whole container, like a laptop lid closing: no heartbeats reach ngrok.
+  docker pause "$NAME" >/dev/null
+  expect_eq "ngrok drops the endpoint while asleep" "$(wait_status "$url" 404 120)" "404"
+  docker unpause "$NAME" >/dev/null
+  expect_eq "the URL comes back after waking" "$(wait_status "$url" 200 120)" "200"
+  local started=$SECONDS
+  toggle >/dev/null
+  expect_eq "turning it off still answers quickly" "$([ $((SECONDS - started)) -le 10 ] && echo quick || echo "slow ($((SECONDS - started))s)")" "quick"
+  expect_eq "turning it off closes the URL" "$(wait_status "$url" 404 20)" "404"
+}
+
+ALL=(fresh workers admin_loss existing_url no_auth offline policies sleep)
 SELECTED=("$@")
 [ ${#SELECTED[@]} -gt 0 ] || SELECTED=("${ALL[@]}")
 echo "Image: $IMAGE"
